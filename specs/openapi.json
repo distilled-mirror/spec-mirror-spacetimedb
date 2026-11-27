@@ -599,6 +599,268 @@
         }
       }
     },
+    "/v1/database/{name_or_identity}/environment": {
+      "parameters": [
+        {
+          "name": "name_or_identity",
+          "in": "path",
+          "required": true,
+          "description": "Database name or Spacetime identity.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getDatabaseEnvironment",
+        "tags": [
+          "Database"
+        ],
+        "summary": "Get environment declarations and stored keys.",
+        "description": "Get the environment declarations of the database's current module and the keys of its stored values. Values are never returned. Requires a token authorized to update the database.",
+        "responses": {
+          "200": {
+            "description": "Environment declarations and stored keys.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "module_hash",
+                    "declarations",
+                    "stored_keys"
+                  ],
+                  "properties": {
+                    "module_hash": {
+                      "type": "string",
+                      "description": "Identifies the module the declarations came from. Treat it as an opaque string and pass it unchanged as expected_module_hash when updating the environment."
+                    },
+                    "declarations": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "name",
+                          "optional",
+                          "ty"
+                        ],
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "optional": {
+                            "type": "boolean"
+                          },
+                          "ty": {
+                            "description": "The declared type: \"String\", { \"StringLiteral\": string } or { \"Union\": string[] }."
+                          }
+                        }
+                      }
+                    },
+                    "stored_keys": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "replaceDatabaseEnvironment",
+        "tags": [
+          "Database"
+        ],
+        "summary": "Replace a database's environment.",
+        "description": "Replace the database's whole environment without publishing a module. Stored values that are not supplied are deleted.",
+        "parameters": [
+          {
+            "name": "expected_module_hash",
+            "in": "query",
+            "description": "The module_hash from GET /environment.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "A JSON object mapping each key to its string value, for example {\"API_KEY\": \"new-key\", \"MODE\": \"production\"}.",
+                "additionalProperties": {
+                  "type": "string",
+                  "x-sensitive": true
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The environment was updated.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "Ok"
+                  ],
+                  "properties": {
+                    "Ok": {
+                      "type": "object",
+                      "nullable": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The resulting environment does not satisfy the module's declarations.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "Err"
+                  ],
+                  "properties": {
+                    "Err": {
+                      "type": "object",
+                      "properties": {
+                        "MissingRequiredEnvironment": {
+                          "type": "object",
+                          "required": [
+                            "keys"
+                          ],
+                          "properties": {
+                            "keys": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The database's module no longer has expected_module_hash; fetch the metadata again before retrying."
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateDatabaseEnvironment",
+        "tags": [
+          "Database"
+        ],
+        "summary": "Set or delete environment values.",
+        "description": "Set and delete individual environment values without publishing a module. Stored values that are neither supplied nor removed are kept.",
+        "parameters": [
+          {
+            "name": "expected_module_hash",
+            "in": "query",
+            "description": "The module_hash from GET /environment.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "spacetime-environment-remove",
+            "in": "header",
+            "description": "Stored keys to delete, separated by commas. `*` is not accepted; use PUT instead.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "A JSON object mapping each key to set to its string value. Send {} to only delete keys.",
+                "additionalProperties": {
+                  "type": "string",
+                  "x-sensitive": true
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The environment was updated.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "Ok"
+                  ],
+                  "properties": {
+                    "Ok": {
+                      "type": "object",
+                      "nullable": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The resulting environment does not satisfy the module's declarations.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "Err"
+                  ],
+                  "properties": {
+                    "Err": {
+                      "type": "object",
+                      "properties": {
+                        "MissingRequiredEnvironment": {
+                          "type": "object",
+                          "required": [
+                            "keys"
+                          ],
+                          "properties": {
+                            "keys": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The database's module no longer has expected_module_hash; fetch the metadata again before retrying."
+          }
+        }
+      }
+    },
     "/v1/database/{name_or_identity}/logs": {
       "parameters": [
         {

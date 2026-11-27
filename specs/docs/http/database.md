@@ -19,6 +19,9 @@ The HTTP endpoints in /v1/database allow clients to interact with Spacetime data
 | GET /v1/database/:name_or_identity/subscribe | Begin a WebSocket connection. |
 | POST /v1/database/:name_or_identity/call/:reducer | Invoke a reducer OR procedure in a database. |
 | GET /v1/database/:name_or_identity/schema | Get the schema for a database. |
+| GET /v1/database/:name_or_identity/environment | Get environment declarations and stored keys. |
+| PUT /v1/database/:name_or_identity/environment | Replace a database's environment. |
+| PATCH /v1/database/:name_or_identity/environment | Set or delete environment values. |
 | GET /v1/database/:name_or_identity/logs | Retrieve logs from a database. |
 | POST /v1/database/:name_or_identity/sql | Run a SQL query against a database. |
 | ANY /v1/database/:name_or_identity/route/{*path} | Access database-defined HTTP APIs. |
@@ -34,12 +37,14 @@ Accessible through the CLI as spacetime publish.
 | Name | Value |
 | --- | --- |
 | Authorization | A Spacetime token as Bearer auth. |
+| spacetime-environment | One KEY=VALUE environment value. Repeat the header for each value. See Publishing with environment values. |
+| spacetime-environment-remove | Stored environment keys to delete, or * to replace the whole environment. |
 
 If no Authorization header is provided, a new anonymous identity will be created and will own the new database. This is generally not what you want.
 
 #### Data​
 
-A WebAssembly module in the binary format.
+A WebAssembly module in the binary format. To publish with environment values, see Publishing with environment values.
 
 #### Returns​
 
@@ -69,12 +74,14 @@ Accessible through the CLI as spacetime publish.
 | Name | Value |
 | --- | --- |
 | Authorization | A Spacetime token as Bearer auth. |
+| spacetime-environment | One KEY=VALUE environment value. Repeat the header for each value. See Publishing with environment values. |
+| spacetime-environment-remove | Stored environment keys to delete, or * to replace the whole environment. |
 
 If no Authorization header is provided, a new anonymous identity will be created. When updating an existing database, the token must correspond to the database's owner, or the request will be rejected.
 
 #### Data​
 
-A WebAssembly module in the binary format.
+A WebAssembly module in the binary format. To publish with environment values, see Publishing with environment values.
 
 #### Returns​
 
@@ -95,6 +102,137 @@ If a database with the given name exists, but the identity provided in the Autho
     "name": string
 } }
 ```
+
+### Publishing with environment values​
+
+Both publish endpoints accept environment values in headers, alongside the module in the body. Send one spacetime-environment header per value, in the form KEY=VALUE:
+
+```
+spacetime-environment: API_KEY=development-only-keyspacetime-environment: MODE=development
+```
+
+Values are written like shell or .env assignments:
+
+- A bare value, such as API_KEY=abc123, is taken literally. It cannot contain spaces, tabs, quotes, , or \.
+
+- A single-quoted value, such as GREETING='hello, world', is taken literally up to the closing quote. It cannot contain '.
+
+- A double-quoted value, such as PEM="line1\nline2", supports JSON string escapes, as in .env files: \", \\, \n, \t, and \uXXXX for other control characters and non-ASCII characters, which cannot appear raw in a header.
+
+Unlike a shell, the server does not expand variables. Values that break these rules, such as GREETING=hello world, are rejected with 400 Bad Request. The server also accepts several values in one header, separated by commas outside quotes.
+
+Formally, in ABNF, using the list syntax (#) from RFC 9110:
+
+```
+spacetime-environment = #assignment
+assignment    = key "=" value
+key           = ( ALPHA / "_" ) *( ALPHA / DIGIT / "_" )
+value         = bare / single-quoted / double-quoted
+bare          = *( %x21 / %x23-26 / %x28-2B / %x2D-5B / %x5D-7E )
+                ; visible ASCII except " ' , \
+single-quoted = "'" *( HTAB / %x20-26 / %x28-7E ) "'"
+                ; taken literally
+double-quoted = DQUOTE *( %x20-21 / %x23-5B / %x5D-7E / escape ) DQUOTE
+escape        = "\" ( DQUOTE / "\" / "/" / %x62 / %x66 / %x6E / %x72 / %x74 / %x75 4HEXDIG )
+                ; \" \\ \/ \b \f \n \r \t \uXXXX, lowercase only, as in JSON
+                ; strings (RFC 8259). A \u escape of a UTF-16 high surrogate must be
+                ; followed by one of a low surrogate, and a low surrogate cannot
+                ; appear on its own.
+
+spacetime-environment-remove = #( "*" / key )
+                ; "*" must be the only element
+```
+
+Keys are at most 256 bytes and values at most 8 KiB. A key cannot appear twice across all spacetime-environment headers.
+
+Supplied values override stored values with the same key, and stored values that are not supplied are kept. To delete stored values, list their keys in a spacetime-environment-remove header, separated by commas (OLD_KEY, _UNUSED). To replace the whole environment with only the supplied values, send spacetime-environment-remove: *. A key cannot be both supplied and removed.
+
+The server validates the resulting environment against the module's declarations and installs the module and the environment in one transaction. All required values must be present, and every declared value must satisfy its declaration. Invalid updates leave the database unchanged.
+
+If a required value is missing, the server returns 400 Bad Request with JSON that names the missing key, so clients can prompt for it and retry:
+
+```
+{
+  "EnvironmentError": { "MissingRequiredEnvironment": { "keys": ["API_KEY"] } }
+}
+```
+
+A reset (clear=true) deletes all stored values, so the request must supply every required value again.
+
+For example, to publish a module to a local server with curl, export SPACETIME_TOKEN with a token authorized to publish, then run:
+
+```
+curl --fail-with-body --request PUT \
+  'http://127.0.0.1:3000/v1/database/env-example?host_type=wasm' \
+  --header "Authorization: Bearer $SPACETIME_TOKEN" \
+  --header 'spacetime-environment: API_KEY=development-only-key' \
+  --header 'spacetime-environment: MODE=development' \
+  --data-binary @module.wasm
+```
+
+To change environment values without publishing a module, use PUT or PATCH /v1/database/:name_or_identity/environment.
+
+## GET /v1/database/:name_or_identity/environment​
+
+Get the environment declarations of the database's current module and the keys of its stored values. Values are never returned. Requires a token authorized to update the database.
+
+#### Returns​
+
+```
+{
+    "module_hash": string,
+    "declarations": [{
+        "name": string,
+        "optional": boolean,
+        "ty": "String" | { "StringLiteral": string } | { "Union": string[] }
+    }],
+    "stored_keys": string[]
+}
+```
+
+module_hash identifies the module the declarations came from. Treat it as an opaque string and pass it unchanged as expected_module_hash when updating the environment.
+
+## PUT /v1/database/:name_or_identity/environment​
+
+Replace the database's whole environment without publishing a module. Stored values that are not supplied are deleted.
+
+#### Query Parameters​
+
+| Name | Value |
+| --- | --- |
+| expected_module_hash | The module_hash from GET /environment. |
+
+#### Data​
+
+A JSON object mapping each key to its string value, for example {"API_KEY": "new-key", "MODE": "production"}.
+
+#### Returns​
+
+On success, returns 200 OK with {"Ok": null}. If the resulting environment does not satisfy the module's declarations, returns 400 Bad Request, with {"Err": {"MissingRequiredEnvironment": {"keys": [...]}}} when a required value is missing. If the database's module no longer has expected_module_hash, returns 409 Conflict; fetch the metadata again before retrying.
+
+## PATCH /v1/database/:name_or_identity/environment​
+
+Set and delete individual environment values without publishing a module. Stored values that are neither supplied nor removed are kept.
+
+#### Query Parameters​
+
+| Name | Value |
+| --- | --- |
+| expected_module_hash | The module_hash from GET /environment. |
+
+#### Optional Headers​
+
+| Name | Value |
+| --- | --- |
+| spacetime-environment-remove | Stored keys to delete, separated by commas. * is not accepted; use PUT instead. |
+
+#### Data​
+
+A JSON object mapping each key to set to its string value. Send {} to only delete keys.
+
+#### Returns​
+
+The same as PUT /environment.
 
 ## GET /v1/database/:name_or_identity​
 
@@ -249,7 +387,15 @@ The SpacetimeDB text WebSocket protocol, v1.json.spacetimedb, encodes messages a
 
 ## POST /v1/database/:name_or_identity/call/:reducer​
 
-Invoke a reducer in a database.
+Invoke a reducer or procedure in a database.
+
+#### Query Parameters​
+
+| Name | Value |
+| --- | --- |
+| confirmed | Optional boolean, default true. Wait for durability before returning success. For procedure calls, also wait after each successful withTx, before procedure code continues. Set to false to allow results from state that has committed in memory but may be lost after a crash. |
+
+The HTTP durability-confirmation wait has a five-second timeout. If it expires, the response is 504 Gateway Timeout with an unknown outcome: the operation may already have committed. Do not retry a non-idempotent call without deduplication. This deadline bounds confirmation, not the total execution time of the reducer or procedure.
 
 #### Path parameters​
 
