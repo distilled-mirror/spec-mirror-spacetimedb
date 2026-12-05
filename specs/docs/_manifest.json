@@ -3,15 +3,15 @@
   "count": 3,
   "pages": [
     {
-      "page": "https://spacetimedb.com/docs/http/database",
+      "page": "https://raw.githubusercontent.com/clockworklabs/SpacetimeDB/master/docs/docs/00300-resources/00200-http-api/00300-database.md",
       "file": "http/database.md"
     },
     {
-      "page": "https://spacetimedb.com/docs/http/identity",
+      "page": "https://raw.githubusercontent.com/clockworklabs/SpacetimeDB/master/docs/docs/00300-resources/00200-http-api/00200-identity.md",
       "file": "http/identity.md"
     },
     {
-      "page": "https://spacetimedb.com/docs/http/authorization",
+      "page": "https://raw.githubusercontent.com/clockworklabs/SpacetimeDB/master/docs/docs/00300-resources/00200-http-api/00100-authorization.md",
       "file": "http/authorization.md"
     }
   ]
